@@ -124,6 +124,10 @@ _ERROR_LOG_LOCK = threading.Lock()
 _ERROR_LOG_LIMIT = 256 * 1024
 
 
+def ai_error_log_path(data_dir: Path) -> Path:
+    return Path(data_dir) / "logs" / "ai_errors.log"
+
+
 def append_ai_error_log(data_dir: Path, settings: Settings, job: str, message: str, diagnostics: str) -> None:
     """Keep a small local log so intermittent AI failures can be inspected later.
 
@@ -137,9 +141,9 @@ def append_ai_error_log(data_dir: Path, settings: Settings, job: str, message: s
              f"message: {message}\n{diagnostics}\n\n")
     try:
         with _ERROR_LOG_LOCK:
-            directory = Path(data_dir) / "logs"
+            path = ai_error_log_path(data_dir)
+            directory = path.parent
             directory.mkdir(parents=True, exist_ok=True)
-            path = directory / "ai_errors.log"
             if path.exists() and path.stat().st_size > _ERROR_LOG_LIMIT:
                 path.replace(directory / "ai_errors.1.log")
             with open(path, "a", encoding="utf-8") as handle:
@@ -855,8 +859,13 @@ class CompanionApp:
                     continue
                 job, generation, serial, error, diagnostics, cancelled = data
                 if generation == self.state.generation and serial == self._job_serial[job] and not cancelled.is_set():
+                    try:
+                        log_path = ai_error_log_path(self.data_dir)
+                        log_path = str(log_path) if log_path.is_file() else ""
+                    except (OSError, TypeError):
+                        log_path = ""
                     (self.summary_panel if job == "summary" else self.reply_panel).show_error(
-                        translate_message(error, self.language), detail=diagnostics)
+                        translate_message(error, self.language), detail=diagnostics, log_path=log_path)
             elif kind == "calendar_done":
                 _key, _result = data
                 self.io_busy = False

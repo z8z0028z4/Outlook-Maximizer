@@ -332,7 +332,8 @@ class UILifecycleTests(unittest.TestCase):
         with patch("outlook_maximizer.ai.create_summarizer", side_effect=AIError("configuration failure")):
             app._submit_job("reply")
         app._drain()
-        app.reply_panel.show_error.assert_called_once_with("configuration failure", detail="")
+        self.assertEqual(app.reply_panel.show_error.call_args.args, ("configuration failure",))
+        self.assertEqual(app.reply_panel.show_error.call_args.kwargs["detail"], "")
 
     def test_about_me_change_invalidates_old_summary_and_draft(self):
         app = self.bare_app()

@@ -63,6 +63,11 @@ def _tail(text: object, limit: int = 1500) -> str:
 
 def _output_detail(returncode: int | None, stdout: str, stderr: str) -> str:
     lines = [f"exit code: {returncode}"]
+    # Antigravity (exit 3) prints a structured AGY_ERROR line with status/HTTP code.
+    marked = [line.strip() for line in (stderr or "").splitlines()
+              if line.strip().startswith(("AGY_ERROR", "[agy]", "error:"))]
+    if marked:
+        lines.append("reported error:\n" + "\n".join(_tail(line, 800) for line in marked[-4:]))
     if _tail(stderr):
         lines.append("stderr:\n" + _tail(stderr))
     if _tail(stdout):

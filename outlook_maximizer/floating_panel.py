@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtCore import QUrl, QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 from .i18n import tr
 
 
@@ -405,7 +405,7 @@ class FloatingPanel(QWidget):
         self._replace_content(widget)
         self._transition("input", min(self._expanded_height, 230))
 
-    def show_error(self, message: str, detail: str = "") -> None:
+    def show_error(self, message: str, detail: str = "", log_path: str = "") -> None:
         if self._disposed:
             return
         label = QLabel(message)
@@ -438,7 +438,18 @@ class FloatingPanel(QWidget):
             QApplication.clipboard().setText(f"{message}\n{detail}")
             copy.setText(self._t("已複製"))
         copy.clicked.connect(copy_detail)
-        layout.addWidget(copy, 0, Qt.AlignmentFlag.AlignLeft)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addWidget(copy)
+        if log_path:
+            open_log = QPushButton(self._t("開啟錯誤記錄"))
+            open_log.setObjectName("mailAction")
+            open_log.setCursor(Qt.CursorShape.PointingHandCursor)
+            open_log.setToolTip(log_path)
+            open_log.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(log_path)))
+            actions.addWidget(open_log)
+        actions.addStretch(1)
+        layout.addLayout(actions)
         layout.addStretch(1)
         self._replace_content(container)
         self._transition("error", self._expanded_height)

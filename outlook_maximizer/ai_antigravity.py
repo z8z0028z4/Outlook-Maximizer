@@ -237,6 +237,7 @@ class AntigravitySummarizer(CodexSummarizer):
                 failed = failed or not isinstance(result, dict) or result.get("status") != "SUCCESS" or bool(result.get("error"))
                 if isinstance(result, dict) and (result.get("status") != "SUCCESS" or result.get("error")):
                     errors.append(f"result: status={_tail(result.get('status'), 100)} "
+                                  f"finished_reason={_tail(result.get('finished_reason'), 100)} "
                                   f"error={_tail(json.dumps(result.get('error'), ensure_ascii=False), 600)}")
             elif kind == "error":
                 failed = True

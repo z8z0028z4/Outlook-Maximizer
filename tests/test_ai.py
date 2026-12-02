@@ -355,3 +355,11 @@ class AIDiagnosticsTests(unittest.TestCase):
             diagnostics = outer.diagnostics()
         self.assertIn("AI-CLI-VERSION", diagnostics)
         self.assertIn("stderr: boom", diagnostics)
+
+    def test_agy_error_line_is_surfaced_first(self):
+        script = ("import sys; sys.stderr.write('noise\\nAGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"code\":429}\\n'); sys.exit(3)")
+        with self.assertRaises(AIError) as caught:
+            run_cli([sys.executable, "-c", script], "", threading.Event(), timeout=30, workspace=".", provider="Antigravity")
+        diagnostics = caught.exception.diagnostics()
+        self.assertIn("AI-EXIT-3", diagnostics)
+        self.assertLess(diagnostics.index("RESOURCE_EXHAUSTED"), diagnostics.index("stderr:"))

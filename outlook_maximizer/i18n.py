@@ -39,6 +39,7 @@ _EN = {
     "已複製": "Copied",
     "偵錯資訊（可複製回報）": "Diagnostics (copy to report)",
     "複製偵錯資訊": "Copy diagnostics",
+    "開啟錯誤記錄": "Open error log",
     "展示行程 · 不寫入": "Demo event · No changes made",
     "已加入行事曆": "Added to calendar",
     "Google 處理中…": "Google request in progress…",
