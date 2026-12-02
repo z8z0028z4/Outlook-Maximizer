@@ -1,5 +1,6 @@
 import queue
 from dataclasses import replace
+from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -331,7 +332,7 @@ class UILifecycleTests(unittest.TestCase):
         with patch("outlook_maximizer.ai.create_summarizer", side_effect=AIError("configuration failure")):
             app._submit_job("reply")
         app._drain()
-        app.reply_panel.show_error.assert_called_once_with("configuration failure")
+        app.reply_panel.show_error.assert_called_once_with("configuration failure", detail="")
 
     def test_about_me_change_invalidates_old_summary_and_draft(self):
         app = self.bare_app()
@@ -473,7 +474,7 @@ class UILifecycleTests(unittest.TestCase):
                 if kind == "analysis":
                     app.messages.put((kind, generation, 1, Analysis(("cancelled",), (), "", ()), cancelled))
                 else:
-                    app.messages.put((kind, "summary", generation, 1, "cancelled error", cancelled))
+                    app.messages.put((kind, "summary", generation, 1, "cancelled error", "", cancelled))
                 app._drain()
                 app._render_analysis.assert_not_called()
                 app.summary_panel.show_error.assert_not_called()
@@ -493,3 +494,16 @@ class UILifecycleTests(unittest.TestCase):
         save(updated)
         self.assertEqual(app.state.analysis.events[0], updated)
         app._render_analysis.assert_called_once()
+
+
+class AIErrorLogTests(unittest.TestCase):
+    def test_error_log_records_provider_and_diagnostics_without_raising(self):
+        import tempfile
+        from outlook_maximizer.ui import append_ai_error_log
+        with tempfile.TemporaryDirectory() as directory:
+            append_ai_error_log(Path(directory), Settings(ai_provider="claude"), "summary",
+                                "Claude 執行失敗", "code: AI-EXIT-1\nstderr: boom")
+            text = (Path(directory) / "logs" / "ai_errors.log").read_text(encoding="utf-8")
+        self.assertIn("provider=claude", text)
+        self.assertIn("stderr: boom", text)
+        append_ai_error_log(MagicMock(), Settings(), "summary", "x", "y")  # never raises

@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 import queue
+import threading
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt, QTimer
@@ -117,6 +118,34 @@ def _tray_icon() -> QIcon:
     painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "✧")
     painter.end()
     return QIcon(pixmap)
+
+
+_ERROR_LOG_LOCK = threading.Lock()
+_ERROR_LOG_LIMIT = 256 * 1024
+
+
+def append_ai_error_log(data_dir: Path, settings: Settings, job: str, message: str, diagnostics: str) -> None:
+    """Keep a small local log so intermittent AI failures can be inspected later.
+
+    Only the failure reason and CLI diagnostics are written; mail content is not.
+    """
+    provider = getattr(settings, "ai_provider", "")
+    model = {"claude": getattr(settings, "claude_model", ""),
+             "antigravity": getattr(settings, "antigravity_model", "")}.get(provider, getattr(settings, "model", ""))
+    entry = (f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] job={job} provider={provider} "
+             f"model={model or '(default)'} timeout={getattr(settings, 'ai_timeout_seconds', '')}s\n"
+             f"message: {message}\n{diagnostics}\n\n")
+    try:
+        with _ERROR_LOG_LOCK:
+            directory = Path(data_dir) / "logs"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / "ai_errors.log"
+            if path.exists() and path.stat().st_size > _ERROR_LOG_LIMIT:
+                path.replace(directory / "ai_errors.1.log")
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(entry)
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 class CompanionApp:
@@ -619,7 +648,10 @@ class CompanionApp:
             except AnalysisCancelled:
                 pass
             except (AIError, OSError) as exc:
-                self.messages.put(("ai_error", kind, generation, serial, str(exc), cancel))
+                diagnostics = (exc.diagnostics() if isinstance(exc, AIError)
+                               else f"code: AI-OS\n{type(exc).__name__}: {exc}")
+                append_ai_error_log(self.data_dir, settings, kind, str(exc), diagnostics)
+                self.messages.put(("ai_error", kind, generation, serial, str(exc), diagnostics, cancel))
         self.ai_pool.submit(run)
 
     def _render_analysis(self, analysis: Analysis) -> None:
@@ -821,9 +853,10 @@ class CompanionApp:
             elif kind == "ai_error":
                 if not self.panels_visible:
                     continue
-                job, generation, serial, error, cancelled = data
+                job, generation, serial, error, diagnostics, cancelled = data
                 if generation == self.state.generation and serial == self._job_serial[job] and not cancelled.is_set():
-                    (self.summary_panel if job == "summary" else self.reply_panel).show_error(translate_message(error, self.language))
+                    (self.summary_panel if job == "summary" else self.reply_panel).show_error(
+                        translate_message(error, self.language), detail=diagnostics)
             elif kind == "calendar_done":
                 _key, _result = data
                 self.io_busy = False

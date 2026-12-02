@@ -19,11 +19,55 @@ from .settings import DEFAULT_CALENDAR_PREFERENCES, Settings, discover_codex
 
 
 class AIError(RuntimeError):
-    pass
+    """User-facing AI failure with an optional code and technical diagnostics.
+
+    ``str(exc)`` stays the short, translatable message. ``code`` and ``detail``
+    carry what the CLI actually reported (exit code, stderr, error events) so a
+    user can copy it when the short message is not enough to explain a failure.
+    """
+
+    def __init__(self, message: str = "", *, code: str = "", detail: str = ""):
+        super().__init__(message)
+        self.code = code
+        self.detail = detail
+
+    def diagnostics(self) -> str:
+        lines = []
+        if self.code:
+            lines.append(f"code: {self.code}")
+        if self.detail:
+            lines.append(self.detail)
+        cause = self.__cause__
+        if cause is not None and not isinstance(cause, AIError):
+            lines.append(f"cause: {type(cause).__name__}: {_tail(str(cause), 600)}")
+        elif isinstance(cause, AIError):
+            inner = cause.diagnostics()
+            if inner:
+                lines.append(inner)
+        return "\n".join(lines)
 
 
 class AnalysisCancelled(AIError):
     pass
+
+
+def _tail(text: object, limit: int = 1500) -> str:
+    """Bounded, single-string excerpt of CLI output for diagnostics."""
+    if not isinstance(text, str):
+        text = "" if text is None else str(text)
+    text = text.strip()
+    if len(text) > limit:
+        return "…" + text[-limit:]
+    return text
+
+
+def _output_detail(returncode: int | None, stdout: str, stderr: str) -> str:
+    lines = [f"exit code: {returncode}"]
+    if _tail(stderr):
+        lines.append("stderr:\n" + _tail(stderr))
+    if _tail(stdout):
+        lines.append("stdout (tail):\n" + _tail(stdout))
+    return "\n".join(lines)
 
 
 def run_cli(command: list[str], prompt: str, cancel: threading.Event, *, timeout: float,
@@ -32,7 +76,8 @@ def run_cli(command: list[str], prompt: str, cancel: threading.Event, *, timeout
     if cancel.is_set():
         raise AnalysisCancelled("已切換信件。")
     if timeout <= 0:
-        raise AIError("AI 回應逾時。可在設定增加等待時間，或稍後重試。")
+        raise AIError("AI 回應逾時。可在設定增加等待時間，或稍後重試。", code="AI-TIMEOUT",
+                      detail=f"provider: {provider}\nno time left before start")
     try:
         process = popen_external(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -40,8 +85,10 @@ def run_cli(command: list[str], prompt: str, cancel: threading.Event, *, timeout
             shell=False, **hidden_console_options(),
         )
     except OSError as exc:
-        raise AIError(f"無法啟動 {provider}。請檢查執行檔路徑與公司端點防護設定。") from exc
-    deadline = time.monotonic() + timeout
+        raise AIError(f"無法啟動 {provider}。請檢查執行檔路徑與公司端點防護設定。",
+                      code="AI-START", detail=f"executable: {command[0] if command else ''}") from exc
+    started = time.monotonic()
+    deadline = started + timeout
     first = True
     try:
         # Start the CLI's metadata/auth initialization while its policy is checked.
@@ -52,16 +99,19 @@ def run_cli(command: list[str], prompt: str, cancel: threading.Event, *, timeout
             if cancel.is_set():
                 raise AnalysisCancelled("已切換信件。")
             if time.monotonic() >= deadline:
-                raise AIError("AI 回應逾時。可在設定增加等待時間，或稍後重試。")
+                raise AIError("AI 回應逾時。可在設定增加等待時間，或稍後重試。", code="AI-TIMEOUT",
+                              detail=f"provider: {provider}\nwaited: {time.monotonic() - started:.1f}s (limit {timeout:.0f}s)")
             try:
-                stdout, _stderr = process.communicate(input=prompt if first else None, timeout=0.25)
+                stdout, stderr = process.communicate(input=prompt if first else None, timeout=0.25)
                 break
             except subprocess.TimeoutExpired:
                 first = False
         if cancel.is_set():
             raise AnalysisCancelled("已切換信件。")
         if process.returncode:
-            raise AIError(f"{provider} 執行失敗（代碼 {process.returncode}）。請確認登入、網路與模型設定。")
+            raise AIError(f"{provider} 執行失敗（代碼 {process.returncode}）。請確認登入、網路與模型設定。",
+                          code=f"AI-EXIT-{process.returncode}",
+                          detail=f"provider: {provider}\n" + _output_detail(process.returncode, stdout, stderr))
         return stdout
     finally:
         if process.poll() is None:
@@ -236,6 +286,7 @@ class CodexSummarizer:
         reconnecting = False
         lifecycle_seen = False
         completed = False
+        errors: list[str] = []
         for line in output.splitlines():
             if not line.strip():
                 continue
@@ -251,8 +302,12 @@ class CodexSummarizer:
                 final_text, completed = "", False
             elif kind == "turn.failed":
                 failure = True
+                error = event.get("error")
+                message = error.get("message") if isinstance(error, dict) else error
+                errors.append(f"turn.failed: {_tail(message, 600)}")
             elif kind == "error":
                 message = event.get("message")
+                errors.append(f"error: {_tail(message, 600)}")
                 if isinstance(message, str) and message.startswith("Reconnecting..."):
                     reconnecting = True
                     if completed:
@@ -275,21 +330,33 @@ class CodexSummarizer:
                 final_text = text if isinstance(text, str) else ""
                 completed = False
         if failure or reconnecting or not final_text or (lifecycle_seen and not completed):
-            raise AIError("AI 沒有完成這次產生。請檢查 Codex 登入、網路及可用額度後重試。")
+            state = (f"failed={failure} reconnecting={reconnecting} has_text={bool(final_text)} "
+                     f"lifecycle_seen={lifecycle_seen} completed={completed}")
+            detail = "provider: Codex\n" + state
+            if errors:
+                detail += "\nevents:\n" + "\n".join(errors[-8:])
+            elif not output.strip():
+                detail += "\nstdout was empty"
+            else:
+                detail += "\nstdout (tail):\n" + _tail(output, 800)
+            raise AIError("AI 沒有完成這次產生。請檢查 Codex 登入、網路及可用額度後重試。",
+                          code="AI-INCOMPLETE", detail=detail)
         try:
             data = json.loads(final_text)
             if not isinstance(data, dict):
                 raise ValueError("expected object")
             return data
         except (ValueError, TypeError) as exc:
-            raise AIError("AI 回傳資料格式不正確，請重新產生。") from exc
+            raise AIError("AI 回傳資料格式不正確，請重新產生。", code="AI-FORMAT",
+                          detail="provider: Codex\nfinal message (tail):\n" + _tail(final_text, 800)) from exc
 
     @staticmethod
     def _parse_output(output: str) -> Analysis:
         try:
             return Analysis.from_dict(CodexSummarizer._final_data(output))
         except ValidationError as exc:
-            raise AIError("AI 回傳資料格式不正確，請重新產生摘要。") from exc
+            raise AIError("AI 回傳資料格式不正確，請重新產生摘要。", code="AI-SCHEMA",
+                          detail=f"validation: {exc}") from exc
 
     def analyze(
         self, mail: MailSnapshot, cancel: threading.Event | None = None, *, include_reply: bool = True,
