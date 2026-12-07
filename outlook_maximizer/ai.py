@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Callable
@@ -16,6 +15,7 @@ from typing import Callable
 from .models import Analysis, MailSnapshot, ValidationError
 from .process_launch import hidden_console_options, popen_external
 from .settings import DEFAULT_CALENDAR_PREFERENCES, Settings, discover_codex
+from .workspace import private_workspace
 
 
 class AIError(RuntimeError):
@@ -328,7 +328,7 @@ class CodexSummarizer:
         cancel = cancel or threading.Event()
         if cancel.is_set():
             raise AnalysisCancelled("已切換信件。")
-        with tempfile.TemporaryDirectory(prefix="outlook-summary-") as workspace:
+        with private_workspace("outlook-summary-") as workspace:
             if schema_override is not None:
                 schema_path = Path(workspace) / "output.schema.json"
                 schema_path.write_text(json.dumps(schema_override), encoding="utf-8")

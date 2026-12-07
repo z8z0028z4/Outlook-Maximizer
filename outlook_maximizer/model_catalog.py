@@ -8,9 +8,9 @@ import math
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 
 from .process_launch import hidden_console_options, run_external
+from .workspace import private_workspace
 
 
 _MAX_CATALOG = 2_000_000
@@ -92,7 +92,7 @@ def load_antigravity_models(executable: str, timeout: float = 8) -> list[ModelOp
         if not math.isfinite(timeout) or timeout <= 0:
             return []
         timeout = min(timeout, 30)
-        with tempfile.TemporaryDirectory(prefix="outlook-models-") as workspace:
+        with private_workspace("outlook-models-") as workspace:
             result = run_external(
                 [str(path), "models"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
