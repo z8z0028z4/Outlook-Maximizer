@@ -170,3 +170,16 @@ class ClaudeSummarizerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaudeDiagnosticsTests(unittest.TestCase):
+    def test_error_envelope_fields_are_reported_in_diagnostics(self):
+        output = json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                             "api_error_status": 529, "result": "API Error: Overloaded", "num_turns": 1})
+        with self.assertRaises(AIError) as caught:
+            ClaudeSummarizer._final_data(output)
+        diagnostics = caught.exception.diagnostics()
+        self.assertIn("AI-INCOMPLETE", diagnostics)
+        self.assertIn("api_error_status: 529", diagnostics)
+        self.assertIn("API Error: Overloaded", diagnostics)
+        self.assertNotIn("Overloaded", str(caught.exception))

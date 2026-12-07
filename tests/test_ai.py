@@ -318,3 +318,48 @@ class AITests(unittest.TestCase):
             run_cli([sys.executable], "PRIVATE MAIL", threading.Event(), timeout=1, workspace=".",
                     provider="test", before_input=lambda: clock.__setitem__(0, 2.0))
         self.assertFalse(any(call.kwargs.get("input") for call in process.communicate.call_args_list))
+
+
+class AIDiagnosticsTests(unittest.TestCase):
+    def test_nonzero_exit_keeps_exit_code_and_stderr_for_diagnostics(self):
+        command = [sys.executable, "-c", "import sys; sys.stderr.write('rate limit reached'); sys.exit(3)"]
+        with self.assertRaises(AIError) as caught:
+            run_cli(command, "", threading.Event(), timeout=30, workspace=".", provider="Codex")
+        self.assertEqual(caught.exception.code, "AI-EXIT-3")
+        self.assertIn("代碼 3", str(caught.exception))
+        self.assertNotIn("rate limit", str(caught.exception))
+        self.assertIn("rate limit reached", caught.exception.diagnostics())
+
+    def test_codex_failed_turn_reports_cli_error_messages(self):
+        output = '{"type":"turn.started"}\n{"type":"error","message":"stream disconnected"}\n' \
+                 '{"type":"turn.failed","error":{"message":"usage limit exceeded"}}'
+        with self.assertRaises(AIError) as caught:
+            CodexSummarizer._final_data(output)
+        diagnostics = caught.exception.diagnostics()
+        self.assertIn("code: AI-INCOMPLETE", diagnostics)
+        self.assertIn("usage limit exceeded", diagnostics)
+        self.assertIn("stream disconnected", diagnostics)
+
+    def test_empty_codex_output_is_reported(self):
+        with self.assertRaises(AIError) as caught:
+            CodexSummarizer._final_data("")
+        self.assertIn("stdout was empty", caught.exception.diagnostics())
+
+    def test_wrapped_error_includes_inner_diagnostics(self):
+        try:
+            try:
+                raise AIError("inner", code="AI-EXIT-1", detail="stderr: boom")
+            except AIError as exc:
+                raise AIError("outer", code="AI-CLI-VERSION") from exc
+        except AIError as outer:
+            diagnostics = outer.diagnostics()
+        self.assertIn("AI-CLI-VERSION", diagnostics)
+        self.assertIn("stderr: boom", diagnostics)
+
+    def test_agy_error_line_is_surfaced_first(self):
+        script = ("import sys; sys.stderr.write('noise\\nAGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"code\":429}\\n'); sys.exit(3)")
+        with self.assertRaises(AIError) as caught:
+            run_cli([sys.executable, "-c", script], "", threading.Event(), timeout=30, workspace=".", provider="Antigravity")
+        diagnostics = caught.exception.diagnostics()
+        self.assertIn("AI-EXIT-3", diagnostics)
+        self.assertLess(diagnostics.index("RESOURCE_EXHAUSTED"), diagnostics.index("stderr:"))
