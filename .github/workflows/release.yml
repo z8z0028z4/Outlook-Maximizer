@@ -72,13 +72,12 @@ jobs:
 
           從 Assets 下載 **OutlookMaximizer.exe**，在 Windows x64 雙擊即可啟動（未數位簽章）。
 
-          ## Error diagnostics / 錯誤偵錯資訊
-          - When a summary or reply fails, the panel now shows an error code and what the AI CLI actually reported (exit code, stderr, Antigravity AGY_ERROR line, Codex/Claude error events). / 摘要或回覆失敗時，面板會顯示錯誤碼與 AI CLI 實際回報的內容（結束代碼、stderr、Antigravity 的 AGY_ERROR、Codex/Claude 錯誤事件）。
-          - "Copy diagnostics" copies it; "Open error log" opens logs/ai_errors.log in the app data folder. / 「複製偵錯資訊」可複製；「開啟錯誤記錄」會開啟資料夾中的 logs/ai_errors.log。
-          - Antigravity exit code 3 means a model/API error (quota, 429, 5xx, capacity) or --print-timeout; the AGY_ERROR line now tells which. / Antigravity 代碼 3 代表模型或伺服器錯誤（額度、429、5xx、容量）或逾時，現在會顯示是哪一種。
+          ## Fix: summaries failing with WinError 32 / 修正：摘要以 WinError 32 失敗
+          - A summary could fail with "PermissionError: [WinError 32]" even though the AI had already answered, because a helper process or endpoint scanner was still holding the temporary workspace when it was deleted. Cleanup now retries briefly and no longer discards the result; leftover folders are removed on later runs. (#6) / 摘要可能在 AI 已回答後仍以「PermissionError: [WinError 32]」失敗，原因是刪除暫存資料夾時仍被附屬程序或防毒掃描佔用。現在會短暫重試，且不再丟棄結果；殘留資料夾於之後執行時清除。（#6）
+          - Includes the error diagnostics from rc.7 (copy diagnostics, open error log). / 包含 rc.7 的錯誤偵錯功能（複製偵錯資訊、開啟錯誤記錄）。
 
           ## Quick test / 快速測試
-          Exit the previous app first. When an AI error happens, click "Copy diagnostics" and paste it into issue #6. / 請先結束舊版。遇到 AI 錯誤時，按「複製偵錯資訊」貼到 issue #6。
+          Exit the previous app first. Use Antigravity summaries as usual; the WinError 32 error should no longer appear. If any AI error still happens, click "Copy diagnostics" and paste it into issue #6. / 請先結束舊版。照常使用 Antigravity 摘要，應不再出現 WinError 32。若仍有 AI 錯誤，按「複製偵錯資訊」貼到 issue #6。
 
           This is a prerelease for testing. / 此為測試版。
 
