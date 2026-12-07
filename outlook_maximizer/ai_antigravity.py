@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 
-from .ai import AIError, AnalysisCancelled, CodexSummarizer, build_prompt, run_cli
+from .ai import AIError, AnalysisCancelled, CodexSummarizer, _tail, build_prompt, run_cli
 from .models import Analysis, MailSnapshot, ValidationError
 from .settings import discover_antigravity
 from .model_catalog import antigravity_model_effort
@@ -203,13 +203,15 @@ class AntigravitySummarizer(CodexSummarizer):
         result = None
         failed = False
         initialized = False
+        errors: list[str] = []
         for line in output.splitlines():
             if not line.strip():
                 continue
             try:
                 event = json.loads(line)
             except ValueError as exc:
-                raise AIError("Antigravity 回傳資料格式不正確，請重新產生。") from exc
+                raise AIError("Antigravity 回傳資料格式不正確，請重新產生。", code="AI-FORMAT",
+                              detail="provider: Antigravity\nunparsable line:\n" + _tail(line, 600)) from exc
             if not isinstance(event, dict):
                 raise AIError("Antigravity 回傳資料格式不正確，請重新產生。")
             kind = event.get("event")
@@ -233,10 +235,21 @@ class AntigravitySummarizer(CodexSummarizer):
                     raise AIError("Antigravity 回傳多個對話結果，已停止採用這次結果。")
                 result = event.get("result")
                 failed = failed or not isinstance(result, dict) or result.get("status") != "SUCCESS" or bool(result.get("error"))
+                if isinstance(result, dict) and (result.get("status") != "SUCCESS" or result.get("error")):
+                    errors.append(f"result: status={_tail(result.get('status'), 100)} "
+                                  f"finished_reason={_tail(result.get('finished_reason'), 100)} "
+                                  f"error={_tail(json.dumps(result.get('error'), ensure_ascii=False), 600)}")
             elif kind == "error":
                 failed = True
+                errors.append("error: " + _tail(json.dumps(event.get("error", event), ensure_ascii=False), 600))
         if not initialized or not result or failed:
-            raise AIError("Antigravity 沒有完成這次產生。請先在 PowerShell 執行 agy，確認登入、網路與可用額度。")
+            detail = f"provider: Antigravity\ninitialized={initialized} has_result={bool(result)} failed={failed}"
+            if errors:
+                detail += "\nevents:\n" + "\n".join(errors[-8:])
+            else:
+                detail += "\nstdout (tail):\n" + (_tail(output, 800) or "(empty)")
+            raise AIError("Antigravity 沒有完成這次產生。請先在 PowerShell 執行 agy，確認登入、網路與可用額度。",
+                          code="AI-INCOMPLETE", detail=detail)
         data = result.get("structured_output")
         if not isinstance(data, dict):
             raise AIError("Antigravity 沒有回傳完整的結構化結果，請重新產生。")

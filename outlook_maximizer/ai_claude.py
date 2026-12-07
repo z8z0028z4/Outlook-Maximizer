@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import threading
 
-from .ai import AIError, AnalysisCancelled, CodexSummarizer, run_cli
+from .ai import AIError, AnalysisCancelled, CodexSummarizer, _tail, run_cli
 from .cli_setup import _claude_compatibility, discover_claude
 from .models import Analysis, ValidationError
 from .workspace import private_workspace
@@ -68,21 +68,42 @@ class ClaudeSummarizer(CodexSummarizer):
         try:
             envelope = json.loads(output)
         except (ValueError, TypeError) as exc:
-            raise AIError("Claude 回傳資料格式不正確，請重新產生。") from exc
+            raise AIError("Claude 回傳資料格式不正確，請重新產生。", code="AI-FORMAT",
+                          detail="provider: Claude\nstdout (tail):\n" + (_tail(output, 800) or "(empty)")) from exc
         if (not isinstance(envelope, dict) or envelope.get("type") != "result"
                 or envelope.get("subtype") != "success" or envelope.get("is_error") is True):
-            raise AIError("Claude 沒有完成這次產生。請確認登入、網路與模型設定後重試。")
+            raise AIError("Claude 沒有完成這次產生。請確認登入、網路與模型設定後重試。",
+                          code="AI-INCOMPLETE", detail=ClaudeSummarizer._envelope_detail(envelope))
         data = envelope.get("structured_output")
         if not isinstance(data, dict):
-            raise AIError("Claude 回傳資料格式不正確，請重新產生。")
+            raise AIError("Claude 回傳資料格式不正確，請重新產生。", code="AI-FORMAT",
+                          detail=ClaudeSummarizer._envelope_detail(envelope) + "\nstructured_output missing")
         return data
+
+    @staticmethod
+    def _envelope_detail(envelope: object) -> str:
+        """Report Claude's own failure fields without echoing structured mail output."""
+        if not isinstance(envelope, dict):
+            return f"provider: Claude\nunexpected envelope type: {type(envelope).__name__}"
+        lines = ["provider: Claude"]
+        for key in ("type", "subtype", "is_error", "api_error_status", "stop_reason",
+                    "terminal_reason", "num_turns", "duration_ms", "duration_api_ms"):
+            if key in envelope:
+                lines.append(f"{key}: {_tail(json.dumps(envelope[key], ensure_ascii=False), 200)}")
+        for key in ("result", "error", "errors"):
+            value = envelope.get(key)
+            if value:
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                lines.append(f"{key}: {_tail(text, 800)}")
+        return "\n".join(lines)
 
     @staticmethod
     def _parse_output(output: str) -> Analysis:
         try:
             return Analysis.from_dict(ClaudeSummarizer._final_data(output))
         except ValidationError as exc:
-            raise AIError("Claude 回傳資料格式不正確，請重新產生摘要。") from exc
+            raise AIError("Claude 回傳資料格式不正確，請重新產生摘要。", code="AI-SCHEMA",
+                          detail=f"validation: {exc}") from exc
 
     def _execute(self, prompt: str, cancel: threading.Event | None = None, *,
                  schema_path: Path | None = None, schema_override: dict | None = None) -> str:
@@ -103,5 +124,6 @@ class ClaudeSummarizer(CodexSummarizer):
                 if cancel.is_set():
                     raise AnalysisCancelled("已切換信件。") from exc
                 if compatible is False:
-                    raise AIError("目前的 Claude Code 版本缺少必要選項，請更新 CLI 後重新搜尋。") from exc
+                    raise AIError("目前的 Claude Code 版本缺少必要選項，請更新 CLI 後重新搜尋。",
+                                  code="AI-CLI-VERSION") from exc
                 raise

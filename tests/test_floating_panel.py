@@ -258,3 +258,20 @@ class FloatingPanelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorDiagnosticsPanelTests(unittest.TestCase):
+    def test_error_detail_is_shown_and_copyable(self):
+        from PyQt6.QtWidgets import QApplication, QPushButton
+        QApplication.instance() or QApplication([])
+        panel = FloatingPanel("summary", animations=False, language="zh-TW")
+        try:
+            panel.show_error("Claude 執行失敗", detail="code: AI-EXIT-1\nstderr: boom")
+            self.assertEqual(panel.state, "error")
+            texts = [label.text() for label in panel.findChildren(QLabel)]
+            self.assertIn("code: AI-EXIT-1\nstderr: boom", texts)
+            button = next(b for b in panel.findChildren(QPushButton) if b.text() == "複製偵錯資訊")
+            button.click()
+            self.assertIn("stderr: boom", QApplication.clipboard().text())
+        finally:
+            panel.dispose()

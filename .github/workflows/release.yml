@@ -72,16 +72,15 @@ jobs:
 
           從 Assets 下載 **OutlookMaximizer.exe**，在 Windows x64 雙擊即可啟動（未數位簽章）。
 
-          ## Calendar preferences / 行事曆偏好
-          - New Settings section "Calendar preferences": free-text instructions the AI follows when extracting events (date/time defaults, notes content). Separate from About me and takes precedence for events. / 設定新增「行事曆偏好」區塊：AI 擷取行程時依此自由文字判斷日期、時間預設值與備註內容；與 About me 分開，行程以此為準。
-          - Times derived from your preferences (e.g. default duration) are now filled in instead of left blank. / 依偏好推算出的時間（如預設長度）會直接填入，不再留空。
-          - Default preferences now infer dates/times proactively (1-hour default duration, all-day when no time, review only for conflicting options). / 預設偏好改為積極推論日期時間（預設 1 小時、沒時刻設全天，只有互斥選項才需確認）。
-          - Former hard-coded defaulting rules are now the editable default text; blank uses the defaults, with a Restore default button. / 原本寫死的預設規則改為可編輯的預設文字；留白即用預設，並提供「恢復預設」。
+          ## Error diagnostics / 錯誤偵錯資訊
+          - When a summary or reply fails, the panel now shows an error code and what the AI CLI actually reported (exit code, stderr, Antigravity AGY_ERROR line, Codex/Claude error events). / 摘要或回覆失敗時，面板會顯示錯誤碼與 AI CLI 實際回報的內容（結束代碼、stderr、Antigravity 的 AGY_ERROR、Codex/Claude 錯誤事件）。
+          - "Copy diagnostics" copies it; "Open error log" opens logs/ai_errors.log in the app data folder. / 「複製偵錯資訊」可複製；「開啟錯誤記錄」會開啟資料夾中的 logs/ai_errors.log。
+          - Antigravity exit code 3 means a model/API error (quota, 429, 5xx, capacity) or --print-timeout; the AGY_ERROR line now tells which. / Antigravity 代碼 3 代表模型或伺服器錯誤（額度、429、5xx、容量）或逾時，現在會顯示是哪一種。
 
           ## Quick test / 快速測試
-          Exit the previous app first. In Settings > Calendar preferences, set a default duration rule (e.g. "if only a start time is given, end 1 hour later"), save, then regenerate the D500 year-end party email summary and check the end time is 12:30. / 請先結束舊版；在設定「行事曆偏好」設定預設長度規則（如「只寫開始時間時，結束時間往後預設一小時」），儲存後重新產生 D500 尾牙信摘要，確認結束時間為 12:30。
+          Exit the previous app first. When an AI error happens, click "Copy diagnostics" and paste it into issue #6. / 請先結束舊版。遇到 AI 錯誤時，按「複製偵錯資訊」貼到 issue #6。
 
-          This is a prerelease for testing; AI adherence to preferences still needs validation with a real Outlook/AI account. / 此為測試版，AI 對偏好的遵循度仍需以實際 Outlook 與 AI 帳號驗證。
+          This is a prerelease for testing. / 此為測試版。
 
           Built by GitHub Actions from commit ``$env:GITHUB_SHA``.
 
