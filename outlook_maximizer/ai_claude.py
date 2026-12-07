@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import tempfile
 import threading
 
 from .ai import AIError, AnalysisCancelled, CodexSummarizer, run_cli
 from .cli_setup import _claude_compatibility, discover_claude
 from .models import Analysis, ValidationError
+from .workspace import private_workspace
 
 
 class ClaudeSummarizer(CodexSummarizer):
@@ -89,7 +89,7 @@ class ClaudeSummarizer(CodexSummarizer):
         cancel = cancel or threading.Event()
         if cancel.is_set():
             raise AnalysisCancelled("已切換信件。")
-        with tempfile.TemporaryDirectory(prefix="outlook-claude-") as workspace:
+        with private_workspace("outlook-claude-") as workspace:
             command = self.build_command(schema_path, schema_override=schema_override)
             try:
                 return run_cli(command, prompt, cancel, timeout=self.settings.ai_timeout_seconds,

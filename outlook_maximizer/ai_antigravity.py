@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 import threading
 import time
 
@@ -14,6 +13,7 @@ from .ai import AIError, AnalysisCancelled, CodexSummarizer, build_prompt, run_c
 from .models import Analysis, MailSnapshot, ValidationError
 from .settings import discover_antigravity
 from .model_catalog import antigravity_model_effort
+from .workspace import private_workspace
 
 
 _AGENT_NAME = "outlook-text"
@@ -276,7 +276,7 @@ class AntigravitySummarizer(CodexSummarizer):
         if cancel.is_set():
             raise AnalysisCancelled("已切換信件。")
         deadline = time.monotonic() + self.settings.ai_timeout_seconds
-        with tempfile.TemporaryDirectory(prefix="outlook-antigravity-") as temporary:
+        with private_workspace("outlook-antigravity-") as temporary:
             workspace = Path(temporary)
             if schema_override is not None:
                 schema_path = workspace / "output.schema.json"
