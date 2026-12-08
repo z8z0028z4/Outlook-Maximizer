@@ -108,9 +108,9 @@ class AntigravitySummarizer(CodexSummarizer):
         return command
 
     def analyze(self, mail: MailSnapshot, cancel: threading.Event | None = None, *,
-                include_reply: bool = True) -> Analysis:
+                include_reply: bool = True, calendar_request: str | None = None) -> Analysis:
         if include_reply:
-            return super().analyze(mail, cancel, include_reply=True)
+            return super().analyze(mail, cancel, include_reply=True, calendar_request=calendar_request)
         # Gemini's tool schema rejects enum: [""]. Omitting the draft field entirely
         # also guarantees this request has no hidden reply generation task.
         schema = json.loads(Path(__file__).with_name("analysis.schema.json").read_text(encoding="utf-8"))
@@ -119,7 +119,8 @@ class AntigravitySummarizer(CodexSummarizer):
         prompt = build_prompt(mail, self.settings.timezone, include_reply=False,
                               about_me=getattr(self.settings, "about_me", ""),
                               summary_language=getattr(self.settings, "ui_language", "en"),
-                              calendar_preferences=getattr(self.settings, "calendar_preferences", ""))
+                              calendar_preferences=getattr(self.settings, "calendar_preferences", ""),
+                              calendar_request=calendar_request)
         prompt += "\n本次輸出 schema 沒有 reply_draft，請省略此欄位，完全不要生成回覆草稿。\n"
         data = self._final_data(self._execute(prompt, cancel, schema_override=schema))
         if set(data) != {"summary", "action_items", "events"}:

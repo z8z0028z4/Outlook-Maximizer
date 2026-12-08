@@ -181,6 +181,7 @@ class CompanionApp:
                                   self._t("正在準備連線…"))
         self.settings_window: SettingsDialog | None = None
         self.reply_direction_editor: ReplyDirectionEditor | None = None
+        self.calendar_request_editor: ReplyDirectionEditor | None = None
         self.ai_setup_window: AiSetupDialog | None = None
         self.edited_events: dict[int, CalendarEvent] = {}
         self.calendar_receipts = CalendarReceipts(data_dir)
@@ -432,7 +433,7 @@ class CompanionApp:
         self._tray_first_click_in_front = None
         self.debounce_timer.stop()
         self.panels_visible = False
-        self._close_reply_direction()
+        self._close_inputs()
         if not self.settings.always_on_top:
             # Hidden panels must not come back stuck in the topmost band.
             for panel in (self.summary_panel, self.reply_panel):
@@ -480,7 +481,7 @@ class CompanionApp:
             self.start_monitor()
             return
         self.running = False
-        self._close_reply_direction()
+        self._close_inputs()
         self.monitor_session += 1
         if self.monitor:
             self.monitor.stop(timeout=.2)
@@ -496,7 +497,7 @@ class CompanionApp:
         self._update_tray()
 
     def _clear_selection(self) -> None:
-        self._close_reply_direction()
+        self._close_inputs()
         self.debounce_timer.stop()
         self.state.select(None)
         self.edited_events.clear()
@@ -510,7 +511,7 @@ class CompanionApp:
     def _receive_mail(self, mail) -> None:
         if not self.running or (self.state.current and self.state.current.analysis_key == mail.analysis_key):
             return
-        self._close_reply_direction()
+        self._close_inputs()
         self.debounce_timer.stop()
         self.state.select(mail)
         self.edited_events.clear()
@@ -537,7 +538,9 @@ class CompanionApp:
     def _summary_header(self) -> None:
         if self.summary_panel.state == "loading":
             return
-        if self.summary_panel.state == "ready":
+        if self.summary_panel.state == "input":
+            self._close_calendar_request()
+        elif self.summary_panel.state == "ready":
             self.summary_panel.collapse()
         else:
             self.request_summary()
@@ -551,6 +554,51 @@ class CompanionApp:
             self.reply_panel.collapse()
         else:
             self.open_reply_direction()
+
+    def _close_inputs(self) -> None:
+        self._close_reply_direction()
+        self._close_calendar_request()
+
+    def _close_calendar_request(self) -> None:
+        editor = getattr(self, "calendar_request_editor", None)
+        self.calendar_request_editor = None
+        if editor and not sip.isdeleted(editor):
+            editor.setEnabled(False)
+            if self.summary_panel.state == "input":
+                if self.state.analysis:
+                    self._render_analysis(self.state.analysis)
+                else:
+                    self.summary_panel.collapse()
+
+    def open_calendar_request(self) -> None:
+        """Ask what to record, then re-run the summary with that request (manual add)."""
+        if self.closed or not self.panels_visible or not self.state.current:
+            return
+        editor = getattr(self, "calendar_request_editor", None)
+        if editor and not sip.isdeleted(editor) and self.summary_panel.state == "input":
+            editor.direction_edit.setFocus()
+            return
+        generation = self.state.generation
+        editor = ReplyDirectionEditor(
+            language=self.language,
+            placeholder="想記錄什麼？什麼時間？（例：12/13 加班 8 小時，09:00–18:00）",
+            accessible_name="行程描述",
+        )
+        self.calendar_request_editor = editor
+
+        def submit(request):
+            if (self.calendar_request_editor is editor and self.state.generation == generation
+                    and self.summary_panel.state == "input"):
+                self.calendar_request_editor = None
+                editor.setEnabled(False)
+                self.request_summary(force=True, calendar_request=request)
+
+        editor.submitted.connect(submit)
+        editor.cancelled.connect(self._close_calendar_request)
+        self.summary_panel.show_input(editor)
+        self._present(bring_forward=True)
+        self.summary_panel.activateWindow()
+        editor.direction_edit.setFocus()
 
     def _close_reply_direction(self) -> None:
         editor = getattr(self, "reply_direction_editor", None)
@@ -584,7 +632,7 @@ class CompanionApp:
         self.reply_panel.activateWindow()
         editor.direction_edit.setFocus()
 
-    def request_summary(self, *, force: bool = False) -> None:
+    def request_summary(self, *, force: bool = False, calendar_request: str | None = None) -> None:
         if self.closed or not self.panels_visible:
             return
         if not self.state.current:
@@ -600,7 +648,10 @@ class CompanionApp:
         if force:
             self.state.restart_summary()
             self.edited_events.clear()
-        self._submit_job("summary")
+        if calendar_request is None:
+            self._submit_job("summary")
+        else:
+            self._submit_job("summary", calendar_request=calendar_request)
 
     def request_reply(self, *, force: bool = False, reply_direction: str = "") -> None:
         if self.closed or not self.panels_visible:
@@ -623,7 +674,8 @@ class CompanionApp:
     def retry_analysis(self) -> None:
         self.request_summary(force=True)
 
-    def _submit_job(self, kind: str, *, reply_direction: str = "") -> None:
+    def _submit_job(self, kind: str, *, reply_direction: str = "",
+                    calendar_request: str | None = None) -> None:
         if not self.state.current or self.closed or not self.panels_visible:
             return
         self._job_serial[kind] += 1
@@ -632,7 +684,10 @@ class CompanionApp:
         if cancel.is_set():
             cancel = self.state.restart_summary() if kind == "summary" else self.state.restart_reply()
         panel = self.summary_panel if kind == "summary" else self.reply_panel
-        panel.show_loading(self._t("正在閱讀這封信…") if kind == "summary" else self._t("正在整理回覆…"))
+        if kind == "summary":
+            panel.show_loading(self._t("正在建立行程…" if calendar_request is not None else "正在閱讀這封信…"))
+        else:
+            panel.show_loading(self._t("正在整理回覆…"))
         self._present()
         message_kind = "analysis" if kind == "summary" else "reply"
         if self.demo:
@@ -646,7 +701,8 @@ class CompanionApp:
                     return
                 from .ai import create_summarizer
                 provider = create_summarizer(settings)
-                result = (provider.analyze(mail, cancel, include_reply=False) if kind == "summary"
+                analyze_options = {"calendar_request": calendar_request} if calendar_request is not None else {}
+                result = (provider.analyze(mail, cancel, include_reply=False, **analyze_options) if kind == "summary"
                           else provider.generate_reply(mail, cancel, reply_direction=reply_direction))
                 self.messages.put((message_kind, generation, serial, result, cancel))
             except AnalysisCancelled:
@@ -699,9 +755,23 @@ class CompanionApp:
             actions.setSpacing(8)
             actions.addWidget(button, 1)
             actions.addWidget(repeat)
+            supplement = _button(self._t("額外補充"))
+            supplement.setToolTip(self._t("補充想記錄的內容與時間，重新產生行程"))
+            supplement.clicked.connect(self.open_calendar_request)
+            actions.addWidget(supplement)
             layout.addLayout(actions)
             self.calendar_buttons.append((button, event))
             self.repeat_buttons[button] = repeat
+        if not analysis.events:
+            # Nothing detected: still let the user describe what to record.
+            layout.addSpacing(3)
+            divider = _line()
+            divider.setObjectName("calendarDivider")
+            layout.addWidget(divider)
+            manual = _button(self._t("加入行事曆"))
+            manual.clicked.connect(self.open_calendar_request)
+            layout.addWidget(manual)
+            self.manual_calendar_button = manual
         self.summary_panel.show_content(widget)
         self._refresh_calendar_buttons()
 
@@ -1013,7 +1083,7 @@ class CompanionApp:
                                   font_family=updated.font_family, font_size=updated.font_size,
                                   font_bold=updated.font_bold, font_italic=updated.font_italic)
         if source_changed:
-            self._close_reply_direction()
+            self._close_inputs()
             self.debounce_timer.stop()
             self.state.clear_results()
             for kind in self._job_serial:
@@ -1084,7 +1154,7 @@ class CompanionApp:
         if self.closed:
             return
         self.closed = True
-        self._close_reply_direction()
+        self._close_inputs()
         self.state.cancel.set()
         self.state.reply_cancel.set()
         self.debounce_timer.stop()
